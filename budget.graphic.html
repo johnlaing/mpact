@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Montclair Schools Budget Deficit</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+  body {
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    color: #222;
+  }
+
+  .controls {
+    margin-bottom: 20px;
+  }
+
+  .controls button {
+    border: 1px solid #ccc;
+    background: white;
+    padding: 6px 12px;
+    margin-right: 8px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+
+  .controls button.active {
+    background: #222;
+    color: white;
+  }
+
+  .bar-positive { fill: #4c78a8; }
+  .bar-negative { fill: #e45756; }
+  .bar-total { fill: #333; }
+
+  .connector {
+    stroke: #999;
+    stroke-dasharray: 3 3;
+  }
+
+  .grid line {
+    stroke: #eee;
+  }
+
+  text {
+    font-size: 12px;
+  }
+
+  /* Tooltip styling */
+  .tooltip {
+    position: absolute;
+    padding: 6px 10px;
+    background: rgba(50,50,50,0.9);
+    color: #fff;
+    border-radius: 4px;
+    pointer-events: none;
+    font-size: 12px;
+    line-height: 1.2;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+</style>
+</head>
+<body>
+
+<div class="controls" id="controls"></div>
+<h3>2026-2027</h3>
+<svg width="900" height="500"></svg>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+function wrap(text, width) {
+  text.each(function () {
+    const textSel = d3.select(this);
+    const words = textSel.text().split(/\s+/).reverse();
+    let word;
+    let line = [];
+    let lineNumber = 0;
+    const lineHeight = 1.1; // ems
+    const y = textSel.attr("y");
+    const x = textSel.attr("x");
+
+    let tspan = textSel.text(null)
+      .append("tspan")
+      .attr("x", x)
+      .attr("y", y)
+      .attr("dy", "0em");
+
+    while (word = words.pop()) {
+      line.push(word);
+      tspan.text(line.join(" "));
+      if (tspan.node().getComputedTextLength() > width) {
+        line.pop();
+        tspan.text(line.join(" "));
+        line = [word];
+        tspan = textSel.append("tspan")
+          .attr("x", x)
+          .attr("y", y)
+          .attr("dy", ++lineNumber * lineHeight + "em")
+          .text(word);
+      }
+    }
+  });
+}
+</script>
+<script>
+
+// --------------------
+// SCENARIOS
+// --------------------
+
+const scenarios = {
+  Current: [
+    { label: "Revenue", value: 155.1 },
+    { label: "Budgeted\nExpenditures", value: -162.4 },
+    { label: "Unbudgeted\nExpenditures", value: -5.0 },
+  ],
+  "No vote": [
+    { label: "Revenue", value: 155.1 },
+    { label: "Budgeted\nExpenditures", value: -162.4 },
+    { label: "Unbudgeted\nExpenditures", value: -5.0 },
+    { label: "Savings from\n25/26 Cuts", value: 3.5 },
+    { label: "State Aid Payback\nand State Monitor", value: -1.8 }
+  ],
+  "Yes vote": [
+    { label: "Revenue", value: 160.2 },
+    { label: "Budgeted\nExpenditures", value: -167.4 },
+    { label: "Savings from\n25/26 Cuts", value: 3.5 },
+  ]
+};
+
+// --------------------
+// SETUP
+// --------------------
+
+const svg = d3.select("svg");
+const tooltip = d3.select("#tooltip");
+
+const margin = { top: 40, right: 30, bottom: 80, left: 80 };
+const width = +svg.attr("width") - margin.left - margin.right;
+const height = +svg.attr("height") - margin.top - margin.bottom;
+
+const g = svg.append("g")
+  .attr("transform", `translate(${margin.left},${margin.top})`);
+
+const xScale = d3.scaleBand().range([0, width]).padding(0.3);
+const yScale = d3.scaleLinear().range([height, 0]);
+
+const gridGroup = g.append("g").attr("class", "grid");
+const barsGroup = g.append("g");
+const connectorsGroup = g.append("g");
+const labelsGroup = g.append("g");
+const valueGroup = g.append("g");
+
+// --------------------
+// WATERFALL COMPUTATION
+// --------------------
+
+function computeWaterfall(rawData) {
+  let cumulative = 0;
+
+  const data = rawData.map(d => {
+    const start = cumulative;
+    cumulative += d.value;
+    return { label: d.label, value: d.value, start, end: cumulative };
+  });
+
+  cumulative = Math.round(cumulative*10)/10;
+  data.push({
+    label: "Total\nDeficit",
+    value: cumulative,
+    start: 0,
+    end: cumulative,
+    isTotal: true
+  });
+
+  return data;
+}
+
+// --------------------
+// RENDER FUNCTION
+// --------------------
+
+function render(rawData) {
+  const data = computeWaterfall(rawData);
+
+  xScale.domain(data.map(d => d.label));
+
+  const yMin = d3.min(data, d => Math.min(d.start, d.end));
+  const yMax = d3.max(data, d => Math.max(d.start, d.end));
+
+  yScale.domain([Math.min(0, yMin), yMax]).nice();
+
+  // ----- GRID -----
+  const grid = gridGroup.selectAll("line").data(yScale.ticks(6));
+  grid.join(
+    enter => enter.append("line")
+      .attr("x1", 0).attr("x2", width)
+      .attr("y1", d => yScale(d))
+      .attr("y2", d => yScale(d))
+      .attr("stroke", "#eee"),
+    update => update.transition().duration(500)
+      .attr("y1", d => yScale(d))
+      .attr("y2", d => yScale(d)),
+    exit => exit.remove()
+  );
+
+  // ----- BARS -----
+  const bars = barsGroup.selectAll("rect").data(data, d => d.label);
+  bars.join(
+    enter => enter.append("rect")
+      .attr("x", d => xScale(d.label))
+      .attr("width", xScale.bandwidth())
+      .attr("y", yScale(0))
+      .attr("height", 0)
+      .attr("class", d => d.isTotal ? "bar-total" : d.value >= 0 ? "bar-positive" : "bar-negative")
+      .on("mouseover", (event,d) => {
+        tooltip.style("opacity", 1)
+          .html(`<strong>${d.label.replace("\n"," ")}</strong><br>Value: ${d.value}`);
+      })
+      .on("mousemove", event => {
+        tooltip.style("left", (event.pageX + 10) + "px")
+          .style("top", (event.pageY - 25) + "px");
+      })
+      .on("mouseout", () => {
+        tooltip.style("opacity", 0);
+      })
+      .call(enter => enter.transition().duration(600)
+        .attr("y", d => yScale(Math.max(d.start, d.end)))
+        .attr("height", d => Math.abs(yScale(d.start) - yScale(d.end)))
+      ),
+    update => update.transition().duration(600)
+      .attr("x", d => xScale(d.label))
+      .attr("width", xScale.bandwidth())
+      .attr("y", d => yScale(Math.max(d.start, d.end)))
+      .attr("height", d => Math.abs(yScale(d.start) - yScale(d.end))),
+    exit => exit.remove()
+  );
+
+  // ----- CONNECTORS -----
+  const connectors = connectorsGroup.selectAll("line")
+    .data(data.slice(0, -1), d => d.label);
+  connectors.join(
+    enter => enter.append("line")
+      .attr("class", "connector")
+      .attr("x1", d => xScale(d.label) + xScale.bandwidth())
+      .attr("x2", (d, i) => xScale(data[i+1].label))
+      .attr("y1", d => yScale(d.end))
+      .attr("y2", d => yScale(d.end)),
+    update => update.transition().duration(600)
+      .attr("x1", d => xScale(d.label) + xScale.bandwidth())
+      .attr("x2", (d, i) => xScale(data[i+1].label))
+      .attr("y1", d => yScale(d.end))
+      .attr("y2", d => yScale(d.end)),
+    exit => exit.remove()
+  );
+
+  // ----- X LABELS (with line breaks) -----
+  const labels = labelsGroup.selectAll("text").data(data, d => d.label);
+
+  labels.join(
+    enter => enter.append("text")
+      .attr("x", d => xScale(d.label) + xScale.bandwidth()/2)
+      .attr("y", height + 25)
+      .attr("text-anchor", "middle")
+      .each(function(d) {
+        const text = d3.select(this);
+        text.selectAll("tspan").remove(); // ensure no leftover tspans
+        const lines = d.label.split("\n");
+        lines.forEach((line, i) => {
+          text.append("tspan")
+            .attr("x", xScale(d.label) + xScale.bandwidth()/2)
+            .attr("dy", i === 0 ? 0 : "1.2em")
+            .text(line);
+        });
+      }),
+    update => update
+      .transition().duration(600)
+      .attr("x", d => xScale(d.label) + xScale.bandwidth()/2)
+      .attr("y", height + 25)
+      .each(function(d) {
+        const text = d3.select(this);
+        text.selectAll("tspan").remove(); // remove previous tspans
+        const lines = d.label.split("\n");
+        lines.forEach((line, i) => {
+          text.append("tspan")
+            .attr("x", xScale(d.label) + xScale.bandwidth()/2)
+            .attr("dy", i === 0 ? 0 : "1.2em")
+            .text(line);
+        });
+      }),
+    exit => exit.remove()
+  );
+
+  // ----- VALUE LABELS -----
+  const values = valueGroup.selectAll("text").data(data, d => d.label);
+  values.join(
+    enter => enter.append("text")
+      .attr("x", d => xScale(d.label) + xScale.bandwidth()/2)
+      .attr("y", d => yScale(d.end) - 6)
+      .attr("text-anchor", "middle")
+      .text(d => d.value),
+    update => update.transition().duration(600)
+      .attr("x", d => xScale(d.label) + xScale.bandwidth()/2)
+      .attr("y", d => yScale(d.end) - 6)
+      .text(d => d.value),
+    exit => exit.remove()
+  );
+}
+
+// --------------------
+// SCENARIO CONTROLS
+// --------------------
+
+const controlDiv = d3.select("#controls");
+
+controlDiv.selectAll("button")
+  .data(Object.keys(scenarios))
+  .enter()
+  .append("button")
+  .text(d => d)
+  .attr("class", (d,i) => i === 0 ? "active" : "")
+  .on("click", function(event, key) {
+    controlDiv.selectAll("button").classed("active", false);
+    d3.select(this).classed("active", true);
+    render(scenarios[key]);
+  });
+
+// Initial render
+render(scenarios.Current);
+
+</script>
+
+</body>
+</html>
